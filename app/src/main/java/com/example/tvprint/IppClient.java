@@ -315,13 +315,13 @@ public class IppClient {
                 : errors.toString().trim());
     }
 
-    public static PrintResult printPdf(String ip, String path,
-                                       String jobName, File pdf) throws IOException {
+    public static PrintResult printJob(String ip, String path, String jobName,
+                                       File file, String docFormat) throws IOException {
         if (path == null || path.isEmpty()) {
             path = probe(ip).path;
         }
 
-        byte[] resp = send(ip, path, 0x0002, jobName, "application/pdf", pdf);
+        byte[] resp = send(ip, path, 0x0002, jobName, docFormat, file);
 
         PrintResult r = new PrintResult();
         r.status = statusOf(resp);
@@ -329,6 +329,10 @@ public class IppClient {
         r.message = r.ok ? "成功 " + statusHex(resp)
                 : statusHex(resp) + " " + label(r.status);
         return r;
+    }
+
+    public static PrintResult printPdf(String ip, String path, String jobName, File pdf) throws IOException {
+        return printJob(ip, path, jobName, pdf, "application/pdf");
     }
 
     private static String label(int s) {
