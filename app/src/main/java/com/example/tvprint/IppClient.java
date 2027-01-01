@@ -101,6 +101,15 @@ public class IppClient {
             raw(v);
         }
 
+        void attrInt(int tag, String name, int value) {
+            byte[] n = name.getBytes(StandardCharsets.UTF_8);
+            u8(tag);
+            u16(n.length);
+            raw(n);
+            u16(4);
+            u32(value);
+        }
+
         byte[] bytes() { return b.toByteArray(); }
     }
 
@@ -122,6 +131,12 @@ public class IppClient {
         }
         if (docFormat != null) {
             b.attr(0x49, "document-format", docFormat);
+        }
+
+        if (op == 0x0002) {
+            b.u8(0x02);
+            b.attrInt(0x23, "print-quality", 4); // 4=普通，3=草稿
+            b.attr(0x44, "media", "iso_a4_210x297mm");
         }
 
         b.u8(0x03);
