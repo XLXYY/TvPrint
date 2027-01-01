@@ -327,8 +327,8 @@ public class MainActivity extends Activity {
                     int pageW = page.getWidth();
                     int pageH = page.getHeight();
 
-                    double scale = 120.0 / 72.0;
-                    double maxPixels = 1600000.0;
+                    double scale = 200.0 / 72.0;
+                    double maxPixels = 4000000.0;
                     double pixels = pageW * scale * pageH * scale;
                     if (pixels > maxPixels) {
                         scale *= Math.sqrt(maxPixels / pixels);
@@ -344,7 +344,7 @@ public class MainActivity extends Activity {
                     page.close();
 
                     try (FileOutputStream fos = new FileOutputStream(tmp)) {
-                        bmp.compress(Bitmap.CompressFormat.JPEG, 85, fos);
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 100, fos);
                     }
                     bmp.recycle();
 
