@@ -6,6 +6,8 @@
 
     <application
         android:allowBackup="false"
+        android:icon="@drawable/ic_launcher"
+        android:roundIcon="@drawable/ic_launcher"
         android:label="TV打印"
         android:theme="@android:style/Theme.Material"
         android:usesCleartextTraffic="true">
