@@ -10,9 +10,11 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.cert.X509Certificate;
+import java.util.ArrayDeque;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 
-import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSession;
@@ -37,6 +39,12 @@ public class IppClient {
         public boolean ok;
         public int status;
         public String message;
+    }
+
+    private static class Resp {
+        int code;
+        byte[] body;
+        String location;
     }
 
     private static SSLSocketFactory buildTlsFactory() {
@@ -94,7 +102,7 @@ public class IppClient {
         byte[] bytes() { return b.toByteArray(); }
     }
 
-    private static byte[] request(int op, String ip, String path, String jobName, String docFormat) {
+    private static byte[] request(int op, String printerUri, String jobName, String docFormat) {
         Buf b = new Buf();
         b.u8(0x01);
         b.u8(0x01);
@@ -103,7 +111,7 @@ public class IppClient {
         b.u8(0x01);
         b.attr(0x47, "attributes-charset", "utf-8");
         b.attr(0x48, "attributes-natural-language", "en");
-        b.attr(0x45, "printer-uri", "ipp://" + ip + ":" + PORT + path);
+        b.attr(0x45, "printer-uri", printerUri);
         b.attr(0x42, "requesting-user-name", "tvprint");
 
         if (jobName != null) {
@@ -118,86 +126,111 @@ public class IppClient {
         return b.bytes();
     }
 
-    private static byte[] post(String ip, String path, byte[] header, File file) throws IOException {
-        String current = "http://" + ip + ":" + PORT + path;
+    private static Resp postOnce(String urlStr, int op, String jobName, String docFormat, File file) throws IOException {
+        URL url = new URL(urlStr);
+        boolean tls = "https".equalsIgnoreCase(url.getProtocol());
+        int port = url.getPort() == -1 ? (tls ? 443 : 80) : url.getPort();
+        String printerUri = (tls ? "ipps" : "ipp") + "://" + url.getHost() + ":" + port + url.getFile();
 
-        for (int attempt = 0; attempt < 6; attempt++) {
-            URL url = new URL(current);
-            HttpURLConnection c = (HttpURLConnection) url.openConnection();
+        byte[] header = request(op, printerUri, jobName, docFormat);
 
-            if (c instanceof HttpsURLConnection) {
-                HttpsURLConnection h = (HttpsURLConnection) c;
-                h.setSSLSocketFactory(TLS_FACTORY);
-                h.setHostnameVerifier(new HostnameVerifier() {
-                    @Override
-                    public boolean verify(String hostname, SSLSession session) {
-                        return true;
-                    }
-                });
-            }
-
-            c.setConnectTimeout(8000);
-            c.setReadTimeout(120000);
-            c.setInstanceFollowRedirects(false);
-            c.setRequestMethod("POST");
-            c.setDoOutput(true);
-            c.setUseCaches(false);
-            c.setRequestProperty("Content-Type", "application/ipp");
-            c.setRequestProperty("Accept", "application/ipp");
-
-            long total = (long) header.length + (file == null ? 0L : file.length());
-            if (total > Integer.MAX_VALUE) throw new IOException("文件过大");
-
-            c.setFixedLengthStreamingMode((int) total);
-            c.connect();
-
-            try (OutputStream out = c.getOutputStream()) {
-                out.write(header);
-                if (file != null) {
-                    try (InputStream in = new FileInputStream(file)) {
-                        byte[] buf = new byte[64 * 1024];
-                        int n;
-                        while ((n = in.read(buf)) > 0) {
-                            out.write(buf, 0, n);
-                        }
-                    }
-                }
-            }
-
-            int code = c.getResponseCode();
-
-            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
-                String loc = c.getHeaderField("Location");
-                c.disconnect();
-                if (loc == null || loc.isEmpty()) {
-                    throw new IOException("HTTP " + code + " 没有 Location 头");
-                }
-
-                URL base = new URL(current);
-                URL next = new URL(base, loc);
-
-                // 打印机常把主机名写成 xxxx.local，Android 盒子不一定能解析，统一换回原 IP
-                if (!next.getHost().equalsIgnoreCase(ip)) {
-                    int port = next.getPort();
-                    next = new URL(next.getProtocol(), ip, port, next.getFile());
-                }
-
-                current = next.toString();
-                continue;
-            }
-
-            InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
-            byte[] resp = readAll(in);
-            c.disconnect();
-
-            if (code != 200) {
-                throw new IOException("HTTP " + code
-                        + (resp.length >= 2 ? " / IPP " + statusHex(resp) : ""));
-            }
-            return resp;
+        HttpURLConnection c = (HttpURLConnection) url.openConnection();
+        if (c instanceof HttpsURLConnection) {
+            HttpsURLConnection h = (HttpsURLConnection) c;
+            h.setSSLSocketFactory(TLS_FACTORY);
+            h.setHostnameVerifier((hostname, session) -> true);
         }
 
-        throw new IOException("重定向次数过多: " + current);
+        c.setConnectTimeout(8000);
+        c.setReadTimeout(120000);
+        c.setInstanceFollowRedirects(false);
+        c.setRequestMethod("POST");
+        c.setDoOutput(true);
+        c.setUseCaches(false);
+        c.setRequestProperty("Content-Type", "application/ipp");
+        c.setRequestProperty("Accept", "application/ipp");
+
+        long total = (long) header.length + (file == null ? 0L : file.length());
+        if (total > Integer.MAX_VALUE) throw new IOException("文件过大");
+
+        c.setFixedLengthStreamingMode((int) total);
+        c.connect();
+
+        try (OutputStream out = c.getOutputStream()) {
+            out.write(header);
+            if (file != null) {
+                try (InputStream in = new FileInputStream(file)) {
+                    byte[] buf = new byte[64 * 1024];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                    }
+                }
+            }
+        }
+
+        Resp r = new Resp();
+        r.code = c.getResponseCode();
+
+        if (r.code == 301 || r.code == 302 || r.code == 303 || r.code == 307 || r.code == 308) {
+            r.location = c.getHeaderField("Location");
+            c.disconnect();
+            return r;
+        }
+
+        InputStream in = r.code >= 400 ? c.getErrorStream() : c.getInputStream();
+        r.body = readAll(in);
+        c.disconnect();
+        return r;
+    }
+
+    private static byte[] send(String ip, String path, int op, String jobName, String docFormat, File file) throws IOException {
+        ArrayDeque<String> queue = new ArrayDeque<>();
+        queue.add("https://" + ip + ":" + PORT + path);
+        queue.add("http://" + ip + ":" + PORT + path);
+
+        Set<String> tried = new HashSet<>();
+        IOException last = null;
+
+        while (!queue.isEmpty() && tried.size() < 10) {
+            String cur = queue.pollFirst();
+            if (!tried.add(cur)) continue;
+
+            try {
+                Resp r = postOnce(cur, op, jobName, docFormat, file);
+                if (r.code == 200) {
+                    return r.body;
+                }
+
+                if (r.location != null && !r.location.isEmpty()) {
+                    URL base = new URL(cur);
+                    URL next = new URL(base, r.location);
+
+                    if (!next.getHost().equalsIgnoreCase(ip)) {
+                        next = new URL(next.getProtocol(), ip, next.getPort(), next.getFile());
+                    }
+
+                    if (next.getPort() == -1) {
+                        URL same631 = new URL(next.getProtocol(), ip, PORT, next.getFile());
+                        queue.addFirst(same631.toString());
+                        queue.add(next.toString());
+                    } else {
+                        queue.addFirst(next.toString());
+                    }
+
+                    last = new IOException("HTTP " + r.code + " 重定向 @ " + cur + " -> " + r.location);
+                    continue;
+                }
+
+                String extra = (r.body != null && r.body.length >= 2)
+                        ? " / IPP " + statusHex(r.body) : "";
+                last = new IOException("HTTP " + r.code + extra + " @ " + cur);
+            } catch (IOException e) {
+                last = new IOException(e.getMessage() + " @ " + cur);
+            }
+        }
+
+        throw last != null ? last : new IOException("连接打印机失败");
     }
 
     private static byte[] readAll(InputStream in) throws IOException {
@@ -232,8 +265,7 @@ public class IppClient {
 
         for (String path : PATHS) {
             try {
-                byte[] req = request(0x000B, ip, path, null, null);
-                byte[] resp = post(ip, path, req, null);
+                byte[] resp = send(ip, path, 0x000B, null, null, null);
                 int st = statusOf(resp);
 
                 if (st < 0 || st >= 0x0100) {
@@ -274,8 +306,7 @@ public class IppClient {
             path = probe(ip).path;
         }
 
-        byte[] req = request(0x0002, ip, path, jobName, "application/pdf");
-        byte[] resp = post(ip, path, req, pdf);
+        byte[] resp = send(ip, path, 0x0002, jobName, "application/pdf", pdf);
 
         PrintResult r = new PrintResult();
         r.status = statusOf(resp);
