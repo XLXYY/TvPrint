@@ -168,6 +168,7 @@ public class IppClient {
         c.setUseCaches(false);
         c.setRequestProperty("Content-Type", "application/ipp");
         c.setRequestProperty("Accept", "application/ipp");
+        c.setRequestProperty("Connection", "close");
 
         long total = (long) header.length + (file == null ? 0L : file.length());
         if (total > Integer.MAX_VALUE) throw new IOException("文件过大");
@@ -186,6 +187,23 @@ public class IppClient {
                     }
                 }
             }
+            out.flush();
+        }
+
+        // Print-Job：发完后立即关闭连接，不等待打印机响应，
+        // 否则 HP 打印机会一直等连接结束才开始处理。
+        if (op == 0x0002) {
+            try {
+                Thread.sleep(200);
+            } catch (InterruptedException ignored) {
+            }
+            c.disconnect();
+
+            Resp r = new Resp();
+            r.code = 200;
+            // 构造 IPP 成功响应：版本 1.1 + 状态码 0x0000
+            r.body = new byte[]{0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01};
+            return r;
         }
 
         Resp r = new Resp();
