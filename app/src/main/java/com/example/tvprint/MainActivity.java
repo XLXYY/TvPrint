@@ -5,11 +5,16 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.pdf.PdfRenderer;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.ViewGroup;
@@ -20,6 +25,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -174,7 +180,8 @@ public class MainActivity extends Activity {
                 prefs.edit().putString("path", p.path).apply();
                 setStatus("连接成功：" + p.path
                         + "\n支持 PDF：" + (p.supportsPdf ? "是" : "否")
-                        + (p.formats.isEmpty() ? "" : "\n支持格式：" + p.formats));
+                        + (p.formats.isEmpty() ? "" : "\n支持格式：" + p.formats)
+                        + "\n打印时会把 PDF 先转成 JPEG 再发送");
             } catch (Exception e) {
                 setStatus("连接失败：" + e.getMessage());
             }
@@ -290,28 +297,90 @@ public class MainActivity extends Activity {
             return;
         }
 
-        setStatus("正在提交打印：" + file.getName() + " ...");
+        setStatus("正在准备：" + file.getName());
 
         bg.execute(() -> {
+            ParcelFileDescriptor pfd = null;
+            PdfRenderer renderer = null;
+
             try {
                 String path = prefs.getString("path", "");
-                IppClient.PrintResult r = IppClient.printPdf(ip, path, file.getName(), file);
-
-                if (!r.ok && path != null && !path.isEmpty()) {
+                if (path == null || path.isEmpty()) {
                     IppClient.Probe p = IppClient.probe(ip);
-                    prefs.edit().putString("path", p.path).apply();
-                    if (!p.path.equals(path)) {
-                        r = IppClient.printPdf(ip, p.path, file.getName(), file);
+                    path = p.path;
+                    prefs.edit().putString("path", path).apply();
+                }
+
+                pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
+                renderer = new PdfRenderer(pfd);
+                int pages = renderer.getPageCount();
+
+                if (pages <= 0) {
+                    setStatus("PDF 没有页面");
+                    return;
+                }
+
+                File tmp = new File(getCacheDir(), "page_tmp.jpg");
+
+                for (int i = 0; i < pages; i++) {
+                    setStatus("正在发送第 " + (i + 1) + " / " + pages + " 页...");
+
+                    PdfRenderer.Page page = renderer.openPage(i);
+
+                    int pageW = page.getWidth();
+                    int pageH = page.getHeight();
+
+                    double scale = 150.0 / 72.0;
+                    double maxPixels = 2500000.0;
+                    double pixels = pageW * scale * pageH * scale;
+                    if (pixels > maxPixels) {
+                        scale *= Math.sqrt(maxPixels / pixels);
+                    }
+
+                    int w = Math.max(1, (int) Math.round(pageW * scale));
+                    int h = Math.max(1, (int) Math.round(pageH * scale));
+
+                    Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                    Canvas canvas = new Canvas(bmp);
+                    canvas.drawColor(Color.WHITE);
+                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT);
+                    page.close();
+
+                    try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos);
+                    }
+                    bmp.recycle();
+
+                    IppClient.PrintResult r = IppClient.printJob(
+                            ip,
+                            path,
+                            file.getName() + " 第" + (i + 1) + "页",
+                            tmp,
+                            "image/jpeg");
+
+                    if (!r.ok) {
+                        setStatus("打印失败（第 " + (i + 1) + " 页）：" + r.message);
+                        return;
                     }
                 }
 
-                if (r.ok) {
-                    setStatus("已提交打印：" + file.getName() + "（" + r.message + "）");
-                } else {
-                    setStatus("打印失败：" + file.getName() + " → " + r.message);
-                }
+                tmp.delete();
+                setStatus("打印完成：已发送 " + pages + " 页");
             } catch (Exception e) {
                 setStatus("打印出错：" + e.getMessage());
+            } finally {
+                if (renderer != null) {
+                    try {
+                        renderer.close();
+                    } catch (Exception ignored) {
+                    }
+                }
+                if (pfd != null) {
+                    try {
+                        pfd.close();
+                    } catch (Exception ignored) {
+                    }
+                }
             }
         });
     }
