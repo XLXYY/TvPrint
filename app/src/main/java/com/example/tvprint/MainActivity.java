@@ -297,19 +297,16 @@ public class MainActivity extends Activity {
             return;
         }
 
-        setStatus("正在准备：" + file.getName());
+        setStatus("正在连接打印机...");
 
         bg.execute(() -> {
             ParcelFileDescriptor pfd = null;
             PdfRenderer renderer = null;
 
             try {
-                String path = prefs.getString("path", "");
-                if (path == null || path.isEmpty()) {
-                    IppClient.Probe p = IppClient.probe(ip);
-                    path = p.path;
-                    prefs.edit().putString("path", path).apply();
-                }
+                IppClient.Probe probe = IppClient.probe(ip);
+                String path = probe.path;
+                prefs.edit().putString("path", path).apply();
 
                 pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
                 renderer = new PdfRenderer(pfd);
@@ -330,8 +327,8 @@ public class MainActivity extends Activity {
                     int pageW = page.getWidth();
                     int pageH = page.getHeight();
 
-                    double scale = 150.0 / 72.0;
-                    double maxPixels = 2500000.0;
+                    double scale = 120.0 / 72.0;
+                    double maxPixels = 1600000.0;
                     double pixels = pageW * scale * pageH * scale;
                     if (pixels > maxPixels) {
                         scale *= Math.sqrt(maxPixels / pixels);
@@ -347,7 +344,7 @@ public class MainActivity extends Activity {
                     page.close();
 
                     try (FileOutputStream fos = new FileOutputStream(tmp)) {
-                        bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos);
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 85, fos);
                     }
                     bmp.recycle();
 
