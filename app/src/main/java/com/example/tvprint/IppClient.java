@@ -17,7 +17,6 @@ import java.util.Set;
 
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
-import javax.net.ssl.SSLSession;
 import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
@@ -77,16 +76,19 @@ public class IppClient {
         final ByteArrayOutputStream b = new ByteArrayOutputStream();
 
         void u8(int v) { b.write(v & 0xFF); }
+
         void u16(int v) {
             b.write((v >> 8) & 0xFF);
             b.write(v & 0xFF);
         }
+
         void u32(int v) {
             b.write((v >> 24) & 0xFF);
             b.write((v >> 16) & 0xFF);
             b.write((v >> 8) & 0xFF);
             b.write(v & 0xFF);
         }
+
         void raw(byte[] x) { b.write(x, 0, x.length); }
 
         void attr(int tag, String name, String value) {
@@ -126,11 +128,13 @@ public class IppClient {
         return b.bytes();
     }
 
-    private static Resp postOnce(String urlStr, int op, String jobName, String docFormat, File file) throws IOException {
+    private static Resp postOnce(String urlStr, int op, String jobName,
+                                 String docFormat, File file) throws IOException {
         URL url = new URL(urlStr);
         boolean tls = "https".equalsIgnoreCase(url.getProtocol());
         int port = url.getPort() == -1 ? (tls ? 443 : 80) : url.getPort();
-        String printerUri = (tls ? "ipps" : "ipp") + "://" + url.getHost() + ":" + port + url.getFile();
+        String printerUri = (tls ? "ipps" : "ipp") + "://"
+                + url.getHost() + ":" + port + url.getFile();
 
         byte[] header = request(op, printerUri, jobName, docFormat);
 
@@ -172,7 +176,8 @@ public class IppClient {
         Resp r = new Resp();
         r.code = c.getResponseCode();
 
-        if (r.code == 301 || r.code == 302 || r.code == 303 || r.code == 307 || r.code == 308) {
+        if (r.code == 301 || r.code == 302 || r.code == 303
+                || r.code == 307 || r.code == 308) {
             r.location = c.getHeaderField("Location");
             c.disconnect();
             return r;
@@ -184,15 +189,18 @@ public class IppClient {
         return r;
     }
 
-    private static byte[] send(String ip, String path, int op, String jobName, String docFormat, File file) throws IOException {
+    private static byte[] send(String ip, String path, int op,
+                               String jobName, String docFormat, File file) throws IOException {
         ArrayDeque<String> queue = new ArrayDeque<>();
         queue.add("https://" + ip + ":" + PORT + path);
         queue.add("http://" + ip + ":" + PORT + path);
+        queue.add("https://" + ip + path);
+        queue.add("http://" + ip + path);
 
         Set<String> tried = new HashSet<>();
-        IOException last = null;
+        StringBuilder log = new StringBuilder();
 
-        while (!queue.isEmpty() && tried.size() < 10) {
+        while (!queue.isEmpty() && tried.size() < 16) {
             String cur = queue.pollFirst();
             if (!tried.add(cur)) continue;
 
@@ -213,24 +221,27 @@ public class IppClient {
                     if (next.getPort() == -1) {
                         URL same631 = new URL(next.getProtocol(), ip, PORT, next.getFile());
                         queue.addFirst(same631.toString());
-                        queue.add(next.toString());
-                    } else {
-                        queue.addFirst(next.toString());
                     }
+                    queue.addFirst(next.toString());
 
-                    last = new IOException("HTTP " + r.code + " 重定向 @ " + cur + " -> " + r.location);
+                    log.append("  ").append(cur).append(" -> HTTP ").append(r.code)
+                            .append(" Location ").append(r.location).append("\n");
                     continue;
                 }
 
-                String extra = (r.body != null && r.body.length >= 2)
-                        ? " / IPP " + statusHex(r.body) : "";
-                last = new IOException("HTTP " + r.code + extra + " @ " + cur);
+                String extra = "";
+                if (r.body != null && r.body.length >= 8
+                        && (r.body[0] == 1 || r.body[0] == 2)) {
+                    extra = " / IPP " + statusHex(r.body);
+                }
+                log.append("  ").append(cur).append(" -> HTTP ").append(r.code)
+                        .append(extra).append("\n");
             } catch (IOException e) {
-                last = new IOException(e.getMessage() + " @ " + cur);
+                log.append("  ").append(cur).append(" -> ").append(e.getMessage()).append("\n");
             }
         }
 
-        throw last != null ? last : new IOException("连接打印机失败");
+        throw new IOException(log.length() == 0 ? "无法连接打印机" : log.toString().trim());
     }
 
     private static byte[] readAll(InputStream in) throws IOException {
@@ -261,7 +272,7 @@ public class IppClient {
     }
 
     public static Probe probe(String ip) throws IOException {
-        IOException last = null;
+        StringBuilder errors = new StringBuilder();
 
         for (String path : PATHS) {
             try {
@@ -269,7 +280,7 @@ public class IppClient {
                 int st = statusOf(resp);
 
                 if (st < 0 || st >= 0x0100) {
-                    last = new IOException("IPP " + statusHex(resp) + " @ " + path);
+                    errors.append(path).append(": IPP ").append(statusHex(resp)).append("\n");
                     continue;
                 }
 
@@ -295,13 +306,17 @@ public class IppClient {
                 p.formats = sb.toString();
                 return p;
             } catch (IOException e) {
-                last = e;
+                errors.append(path).append(":\n").append(e.getMessage()).append("\n");
             }
         }
-        throw last != null ? last : new IOException("未找到 IPP 端点");
+
+        throw new IOException(errors.length() == 0
+                ? "未找到 IPP 端点"
+                : errors.toString().trim());
     }
 
-    public static PrintResult printPdf(String ip, String path, String jobName, File pdf) throws IOException {
+    public static PrintResult printPdf(String ip, String path,
+                                       String jobName, File pdf) throws IOException {
         if (path == null || path.isEmpty()) {
             path = probe(ip).path;
         }
