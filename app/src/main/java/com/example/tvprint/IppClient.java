@@ -262,8 +262,8 @@ public class IppClient {
     }
 
     private static int statusOf(byte[] r) {
-        if (r.length < 2) return -1;
-        return ((r[0] & 0xFF) << 8) | (r[1] & 0xFF);
+        if (r.length < 4) return -1;
+        return ((r[2] & 0xFF) << 8) | (r[3] & 0xFF);
     }
 
     private static String statusHex(byte[] r) {
@@ -338,16 +338,19 @@ public class IppClient {
             case 0x0002: return "成功（属性已调整）";
             case 0x0400: return "客户端请求错误";
             case 0x0401: return "禁止访问";
-            case 0x0403: return "需要认证";
-            case 0x0404: return "未授权";
-            case 0x0405: return "当前不可用";
-            case 0x0406: return "超时";
-            case 0x0407: return "找不到资源";
-            case 0x0409: return "请求实体过大";
-            case 0x040B: return "不支持该文档格式";
-            case 0x040C: return "不支持该属性";
-            case 0x040E: return "不支持该字符集";
-            case 0x0412: return "文档格式错误";
+            case 0x0402: return "需要认证";
+            case 0x0403: return "未授权";
+            case 0x0404: return "当前不可用";
+            case 0x0405: return "超时";
+            case 0x0406: return "找不到资源";
+            case 0x0408: return "请求实体过大";
+            case 0x040A: return "不支持该文档格式";
+            case 0x040B: return "不支持该属性";
+            case 0x040C: return "不支持该 URI 方案";
+            case 0x040D: return "不支持该字符集";
+            case 0x040E: return "属性冲突";
+            case 0x0411: return "文档格式错误";
+            case 0x0412: return "无法访问文档";
             case 0x0500: return "打印机内部错误";
             case 0x0501: return "不支持该操作";
             case 0x0503: return "服务不可用";
